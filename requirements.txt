@@ -16,3 +16,4 @@ fire~=0.4.0
 urllib3~=1.26.18
 prettytable~=3.0.0
 Deprecated~=1.2.14
+opencv-python

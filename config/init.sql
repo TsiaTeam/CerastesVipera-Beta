@@ -1,10 +1,6 @@
 
 drop table project;
--- searchType
--- 1 代表使用公司模糊名搜索[从天眼查出发]
--- 2 代表使用公司精准名搜索[从icp备案出发]
--- 3 代表使用搜索引擎搜索[从fofa, hunter出发]
--- 4,5 预留搜索方式
+
 create table project(
     projectId int primary key,
     projectName varchar(100) not null unique,
@@ -14,7 +10,7 @@ create table project(
 );
 
 drop table fofaData;
--- fofa查询数据
+
 create table fofaData(
     projectId int,
     ip varchar(20) not null,
@@ -28,7 +24,7 @@ create table fofaData(
 );
 
 drop table hunterData;
--- hunter查询数据
+
 create table hunterData(
     projectId int,
     ip varchar(20) not null,
@@ -42,8 +38,7 @@ create table hunterData(
 );
 
 drop table fusionData;
--- 域名 + ip + port全部相等的前提下只将fofa的数据留下
--- 不一样都留下
+
 create table fusionData(
     projectId int,
     ip varchar(20) not null,
