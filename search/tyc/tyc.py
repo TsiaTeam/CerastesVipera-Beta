@@ -1,4 +1,5 @@
 from requests import get, post
+from urllib.parse import quote
 from search.fofa.fofa import Api
 from ast import literal_eval
 from config import domainWhiteList
@@ -12,22 +13,18 @@ import json
 """
 class TYC:
     def __init__(self):
-        self.baseUrl = "https://capi.tianyancha.com"
-        self.searchCompanyApiUrl = "/cloud-tempest/app/searchCompany"
+        self.baseUrl = "https://api9.tianyancha.com"
+        self.baseCapiUrl = "https://capi.tianyancha.com"
+        self.searchCompanyApiUrl = "/services/v3/search/sNorV3/{{payload}}"
         self.headers = {
-            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/png,image/svg+xml,*/*;q=0.8",
-            "Accept-Language": "zh-CN,zh;q=0.8,zh-TW;q=0.7,zh-HK;q=0.5,en-US;q=0.3,en;q=0.2",
-            "Accept-Encoding": "gzip, deflate, br, zstd",
-            "Connection": "keep-alive",
-            "Upgrade-Insecure-Requests": "1",
-            "Sec-Fetch-Dest": "document",
-            "Sec-Fetch-Mode": "navigate",
-            "Sec-Fetch-Site": "none",
-            "Sec-Fetch-User": "?1",
+            "Accept": "*/*",
+            "Accept-Encoding": "gzip, deflate",
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/127.0.0.0 Safari/537.36 Edg/127.0.0.0",
             "Version": "TYC-XCX-WX",
-            "Content-Type": "application/json"
+            "Authorization": "0###oo34J0VKzLlpdvf8kgFkMlfU_IPY###1642087379312###22494f3155c2e5a4be76e503837fa439",
+            "X-AUTH-TOKEN": "eyJkaXN0aW5jdF9pZCI6IjE3ZDFjNWVhMzZjNGY2LTA5ZjU2NWUwNWViNTZjLTFjMzA2ODUxLTIwNzM2MDAtMTdkMWM1ZWEzNmRiMzYiLCJsaWIiOnsiJGxpYiI6ImpzIiwiJGxpYl9tZXRob2QiOiJjb2RlIiwiJGxpYl92ZXJzaW9uIjoiMS4xNS4yNCJ9LCJwcm9wZXJ0aWVzIjp7IiR0aW1lem9uZV9vZmZzZXQiOi00ODAsIiRzY3JlZW5faGVpZ2h0IjoxMDgwLCIkc2NyZWVuX3dpZHRoIjoxOTIwLCIkbGliIjoianMiLCIkbGliX3ZlcnNpb24iOiIxLjE1LjI0IiwiJGxhdGVzdF90cmFmZmljX3NvdXJjZV90eXBlIjoi6Ieq54S25pCc57Si5rWB6YePIiwiJGxhdGVzdF9zZWFyY2hfa2V5d29yZCI6IuacquWPluWIsOWAvCIsIiRsYXRlc3RfcmVmZXJyZXIiOiJodHRwczovL3d3dy5nb29nbGUuY29tLyIsImN1cnJlbnRfdXJsIjoiaHR0cHM6Ly93d3cudGlhbnlhbmNoYS5jb20vc2VhcmNoP2tleT0lRTYlOUQlQUQlRTUlQjclOUUlRTYlOTklQUUlRTUlODUlQjQlRTQlQkMlODElRTQlQjglOUElRTclQUUlQTElRTclOTAlODYlRTUlOTAlODglRTQlQkMlOTklRTQlQkMlODElRTQlQjglOUEiLCJyZWZlcnJlciI6Imh0dHBzOi8vd3d3LnRpYW55YW5jaGEuY29tL3NlYXJjaD9rZXk9JUU2JTlEJUFEJUU1JUI3JTlFJUU2JTk5JUFFJUU1JTg1JUI0JUU0JUJDJTgxJUU0JUI4JTlBJUU3JUFFJUExJUU3JTkwJTg2JUU1JTkwJTg4JUU0JUJDJTk5JUU0JUJDJTgxJUU0JUI4JTlBIiwidHljaWQiOiI0MmMxZTY1MDQ0ZjYxMWVjYmIxZDY3ZmJiYzEwN2U3NSIsIm5hbWUiOiLmna3lt57mma7lhbTkvIHkuJrnrqHnkIblkIjkvJnkvIHkuJoiLCJtb2R1bGUiOiLkvJjotKjlrp7lkI3orqTor4EiLCIkaXNfZmlyc3RfZGF5IjpmYWxzZX0sImFub255bW91c19pZCI6IjE3ZDFjNWVhMzZjNGY2LTA5ZjU2NWUwNWViNTZjLTFjMzA2ODUxLTIwNzM2MDAtMTdkMWM1ZWEzNmRiMzYiLCJ0eXBlIjoidHJhY2siLCJldmVudCI6InNlYXJjaF9yZXN1bHRfZXhwdXJlIiwiX3RyYWNrX2lkIjo3MjUyNDM3Mjd9",
+            "Connection": "close"
         }
-        self.searchCompanyApiBody = '{"sortType":0,"pageSize":20,"pageNum":1,"word":{{payload}},"allowModifyQuery":1}'
         self.searchCompanyIcpApi = "/cloud-intellectual-property/intellectualProperty/icpRecordList"
         self.domainList = []
         self.afterFilterDomainList = []
@@ -38,7 +35,7 @@ class TYC:
     """
     def searchCompanyIcp(self, companyId: int, page=1, pageSize=1000) -> None:
         try:
-            url = self.baseUrl + self.searchCompanyIcpApi\
+            url = self.baseCapiUrl + self.searchCompanyIcpApi\
                   + "?id=" + str(companyId)\
                   + "&pageSize" + str(pageSize)\
                   + "&pageNum=" + str(page)
@@ -59,10 +56,9 @@ class TYC:
 
     def searchCompany(self, companyName: str) -> None:
         try:
-            url = self.baseUrl + self.searchCompanyApiUrl
-            body = self.searchCompanyApiBody.replace("{{payload}}", '"' + companyName + '"')
+            url = self.baseUrl + self.searchCompanyApiUrl.replace("{{payload}}", quote(companyName))
             logger.log('INFOR', f"<tyc> 开始搜索关于<< {companyName} >>的资产")
-            res = post(url, headers=self.headers, data=body.encode("utf-8"))
+            res = get(url, headers=self.headers)
             jsonData = self.bytesToJson(res.content)
             if jsonData["data"]["companyCount"] == 0:
                 logger.log('ERROR', f"<tyc> 没有找到关于<< {companyName} >>的资产")
