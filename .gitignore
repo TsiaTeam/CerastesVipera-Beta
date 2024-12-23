@@ -1,2 +1,5 @@
 test.py
 *.log
+*.txt
+*.json
+*.csv
