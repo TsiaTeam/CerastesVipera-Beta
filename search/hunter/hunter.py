@@ -49,16 +49,17 @@ class Api(FofaApi):
                 logger.log('INFOR', f"<hunter> 搜索语法<< {syntax} >>今日已被搜索, 正在查询搜索记录")
                 for data in datas:
                     jsonData = json.JSONDecoder().decode(data[0])
-                    for values in jsonData["data"]["arr"]:
-                        tempDict.append(values["ip"])
-                        tempDict.append(values["port"])
-                        tempDict.append(values["url"])
-                        tempDict.append(values["domain"])
-                        tempDict.append(values["number"])
-                        tempDict.append(values["web_title"])
-                        tempDict.append(values["city"])
-                        returnDict.append(tempDict)
-                        tempDict = []
+                    if jsonData["data"] is not None:
+                        for values in jsonData["data"]["arr"]:
+                            tempDict.append(values["ip"])
+                            tempDict.append(values["port"])
+                            tempDict.append(values["url"])
+                            tempDict.append(values["domain"])
+                            tempDict.append(values["number"])
+                            tempDict.append(values["web_title"])
+                            tempDict.append(values["city"])
+                            returnDict.append(tempDict)
+                            tempDict = []
                 self.searchData = returnDict
                 return
 
@@ -103,16 +104,17 @@ class Api(FofaApi):
                         sleep(3)
                         jsonData = self.request(url)
                         self.history.insertToHistory(syntax, json.dumps(jsonData), datetime.now().strftime("%Y-%m-%d"))
-                        for values in jsonData["data"]["arr"]:
-                            tempDict.append(values["ip"])
-                            tempDict.append(values["port"])
-                            tempDict.append(values["url"])
-                            tempDict.append(values["domain"])
-                            tempDict.append(values["number"])
-                            tempDict.append(values["web_title"])
-                            tempDict.append(values["city"])
-                            returnDict.append(tempDict)
-                            tempDict = []
+                        if jsonData["data"] is not None:
+                            for values in jsonData["data"]["arr"]:
+                                tempDict.append(values["ip"])
+                                tempDict.append(values["port"])
+                                tempDict.append(values["url"])
+                                tempDict.append(values["domain"])
+                                tempDict.append(values["number"])
+                                tempDict.append(values["web_title"])
+                                tempDict.append(values["city"])
+                                returnDict.append(tempDict)
+                                tempDict = []
 
             self.searchData = returnDict
         else:
