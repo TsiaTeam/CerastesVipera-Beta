@@ -55,6 +55,7 @@ class CLI:
         ]
         # 修改配置
         self._configSetGroup = [
+            "fipc", # 强制开启C段搜索, 不过滤云服务ip
             "ipc",
             "save",
             "fs",   # fofa查询条数
@@ -99,6 +100,7 @@ class CLI:
             "options": "显示配置",
             "cl": "清空运行日志",
             "set": "切换到设置",
+            "fipc": "(true, false) 强制开启C段搜索, 不过滤云服务ip",
             "ipc": "(true, false) 设置是否搜索C段数据[默认搜索C段]",
             "save": "(true, false) 设置是否保存项目历史数据[默认不保存]",
             "fs": "(num) 设置获取fofa数据条数[默认10000]",
@@ -256,6 +258,10 @@ class CLI:
                     self.projectDrop(projectName)
             if action == "list":
                 self.projectList()
+
+    # 设置是否强制开启C段搜索 -- 默认不开启
+    def configSetFipc(self, use: bool) -> None:
+        self._run.setForcedUseIpToC(use)
 
     # 设置是否搜索C段 -- 默认搜索
     def configSetIpc(self, use: bool) -> None:
@@ -590,6 +596,21 @@ class CLI:
                             logger.log('ALERT', "<console> 已关闭C段搜索")
                         else:
                             logger.log('ALERT', "<console> 例子: ipc true or ipc false")
+                    else:
+                        logger.log('ALERT', "<console> 请先切换到set命令")
+                        pass
+                elif cmd == "fipc":
+                    if self._groupState == 5:
+                        if cmdArg == "":
+                            logger.log('ALERT', "<console> 例子: fipc false")
+                        elif cmdArg == "true":
+                            self.configSetFipc(True)
+                            logger.log('ALERT', "<console> 已开启<强制>C段搜索")
+                        elif cmdArg == "false":
+                            self.configSetFipc(False)
+                            logger.log('ALERT', "<console> 已关闭<强制>C段搜索")
+                        else:
+                            logger.log('ALERT', "<console> 例子: fipc true or fipc false")
                     else:
                         logger.log('ALERT', "<console> 请先切换到set命令")
                         pass

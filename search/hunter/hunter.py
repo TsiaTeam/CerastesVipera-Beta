@@ -40,70 +40,16 @@ class Api(FofaApi):
         :url https://hunter.qianxin.com/openApi/search?api-key={key}&search={base64(search syntax)}&page=1&page_size=10
     """
     def search(self, syntax: str, page=1, pageSize=10) -> None:
-        tempDict = []
-        returnDict = []
-        datas = self.history.isSearched(syntax, datetime.now().timestamp())
-        if datas:
-            if json.JSONDecoder().decode(datas[0][0])["data"]["total"] > 0:
-                # 如果有当天搜索记录直接拿来用
-                logger.log('INFOR', f"<hunter> 搜索语法<< {syntax} >>今日已被搜索, 正在查询搜索记录")
-                for data in datas:
-                    jsonData = json.JSONDecoder().decode(data[0])
-                    if jsonData["data"] is not None:
-                        for values in jsonData["data"]["arr"]:
-                            tempDict.append(values["ip"])
-                            tempDict.append(values["port"])
-                            tempDict.append(values["url"])
-                            tempDict.append(values["domain"])
-                            tempDict.append(values["number"])
-                            tempDict.append(values["web_title"])
-                            tempDict.append(values["city"])
-                            returnDict.append(tempDict)
-                            tempDict = []
-                self.searchData = returnDict
-                return
-
-        logger.log('INFOR', f"<hunter> 搜索语法<< {syntax} >>")
-        url = self.baseUrl + self.searchApi\
-              + "?api-key=" + self.key\
-              + "&search=" + str(b64encode(syntax.encode("utf-8")), encoding="utf-8").replace("=", "")\
-              + "&page=" + str(page)\
-              + "&page_size=" + str(pageSize)
-
-        # logger.log('INFOR', "<hunter> 稍等一下, 正在获取所有结果")
-        jsonData = self.request(url)
-        if jsonData["data"] is not None:
-            self.history.insertToHistory(syntax, json.dumps(jsonData), datetime.now().strftime("%Y-%m-%d"))
-            # logger.log('DEBUG', "<hunter> 正在返回查询结果")
-            if jsonData["data"]["total"] != 0:
-                for values in jsonData["data"]["arr"]:
-                    tempDict.append(values["ip"])
-                    tempDict.append(values["port"])
-                    tempDict.append(values["url"])
-                    tempDict.append(values["domain"])
-                    tempDict.append(values["number"])
-                    tempDict.append(values["web_title"])
-                    tempDict.append(values["city"])
-                    returnDict.append(tempDict)
-                    tempDict = []
-
-                pageTotal = jsonData["data"]["total"] / 100
-                if pageTotal >= 1:
-                    # 从第二页开始, +2是防止漏掉最后一页非整数页
-                    for pageIndex in tqdm(range(2, int(pageTotal) + 2),
-                                          desc='Get Hunter Data',
-                                          unit='records',
-                                          ncols=80,
-                                          bar_format="{l_bar}{bar}| {n_fmt}/{total_fmt} [{rate_fmt}]\n"):
-                        url = self.baseUrl + self.searchApi \
-                              + "?api-key=" + self.key \
-                              + "&search=" + str(b64encode(syntax.encode("utf-8")), encoding="utf-8").replace("=", "") \
-                              + "&page=" + str(pageIndex) \
-                              + "&page_size=" + str(pageSize)
-
-                        sleep(3)
-                        jsonData = self.request(url)
-                        self.history.insertToHistory(syntax, json.dumps(jsonData), datetime.now().strftime("%Y-%m-%d"))
+        try:
+            tempDict = []
+            returnDict = []
+            datas = self.history.isSearched(syntax, datetime.now().timestamp())
+            if datas:
+                if json.JSONDecoder().decode(datas[0][0])["data"]["total"] > 0:
+                    # 如果有当天搜索记录直接拿来用
+                    logger.log('INFOR', f"<hunter> 搜索语法<< {syntax} >>今日已被搜索, 正在查询搜索记录")
+                    for data in datas:
+                        jsonData = json.JSONDecoder().decode(data[0])
                         if jsonData["data"] is not None:
                             for values in jsonData["data"]["arr"]:
                                 tempDict.append(values["ip"])
@@ -115,11 +61,70 @@ class Api(FofaApi):
                                 tempDict.append(values["city"])
                                 returnDict.append(tempDict)
                                 tempDict = []
+                    self.searchData = returnDict
+                    return
 
-            self.searchData = returnDict
-        else:
-            # logger.log('ERROR', f"<hunter> 资源获取失败, 请检查<< {syntax} >>该语法是否存在错误")
-            logger.log('ERROR', f"<hunter> 资源获取失败, 积分不足或语法错误! 已跳过hunter搜索")
+            logger.log('INFOR', f"<hunter> 搜索语法<< {syntax} >>")
+            url = self.baseUrl + self.searchApi\
+                  + "?api-key=" + self.key\
+                  + "&search=" + str(b64encode(syntax.encode("utf-8")), encoding="utf-8").replace("=", "")\
+                  + "&page=" + str(page)\
+                  + "&page_size=" + str(pageSize)
+
+            # logger.log('INFOR', "<hunter> 稍等一下, 正在获取所有结果")
+            jsonData = self.request(url)
+            if jsonData["data"] is not None:
+                self.history.insertToHistory(syntax, json.dumps(jsonData), datetime.now().strftime("%Y-%m-%d"))
+                # logger.log('DEBUG', "<hunter> 正在返回查询结果")
+                if jsonData["data"]["total"] != 0:
+                    for values in jsonData["data"]["arr"]:
+                        tempDict.append(values["ip"])
+                        tempDict.append(values["port"])
+                        tempDict.append(values["url"])
+                        tempDict.append(values["domain"])
+                        tempDict.append(values["number"])
+                        tempDict.append(values["web_title"])
+                        tempDict.append(values["city"])
+                        returnDict.append(tempDict)
+                        tempDict = []
+
+                    pageTotal = jsonData["data"]["total"] / 100
+                    if pageTotal >= 1:
+                        # 从第二页开始, +2是防止漏掉最后一页非整数页
+                        for pageIndex in tqdm(range(2, int(pageTotal) + 2),
+                                              desc='Get Hunter Data',
+                                              unit='records',
+                                              ncols=80,
+                                              bar_format="{l_bar}{bar}| {n_fmt}/{total_fmt} [{rate_fmt}]\n"):
+                            url = self.baseUrl + self.searchApi \
+                                  + "?api-key=" + self.key \
+                                  + "&search=" + str(b64encode(syntax.encode("utf-8")), encoding="utf-8").replace("=", "") \
+                                  + "&page=" + str(pageIndex) \
+                                  + "&page_size=" + str(pageSize)
+
+                            sleep(3)
+                            jsonData = self.request(url)
+                            self.history.insertToHistory(syntax, json.dumps(jsonData), datetime.now().strftime("%Y-%m-%d"))
+                            if jsonData["data"] is not None:
+                                for values in jsonData["data"]["arr"]:
+                                    tempDict.append(values["ip"])
+                                    tempDict.append(values["port"])
+                                    tempDict.append(values["url"])
+                                    tempDict.append(values["domain"])
+                                    tempDict.append(values["number"])
+                                    tempDict.append(values["web_title"])
+                                    tempDict.append(values["city"])
+                                    returnDict.append(tempDict)
+                                    tempDict = []
+
+                self.searchData = returnDict
+            else:
+                # logger.log('ERROR', f"<hunter> 资源获取失败, 请检查<< {syntax} >>该语法是否存在错误")
+                logger.log('ERROR', f"<hunter> 资源获取失败, 积分不足或语法错误! 已跳过hunter搜索")
+                self.searchData = []
+                return
+        except Exception as e:
+            logger.log('ERROR', e)
             self.searchData = []
 
     def request(self, url) -> json:

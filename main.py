@@ -8,6 +8,7 @@ from modules.banner import banner
 from modules.table import Table
 from modules.ip import IP
 from modules.logger import logger
+from modules.qqwry import Qqwry
 # import search
 from search.fofa.fofa import Api as fofaApi
 from search.hunter.hunter import Api as hunterApi
@@ -47,9 +48,11 @@ class Main:
         self._hunterSize = 100
         self._selectSize = 10   # 数据库查询条数
         self._useIpToC = True
+        self._forcedUseIpToC = False
         self._clearHistory = True
         self._clearHistoryOLD = True
         self._out = csvOutputPath
+        self._qqwry = Qqwry()    # 筛选ip
 
     # 设置参数 -- start
     def setTable(self) -> None:
@@ -82,6 +85,13 @@ class Main:
         else:
             logger.log('DEBUG', "<main> 关闭搜索ip段")
         self._useIpToC = use
+
+    def setForcedUseIpToC(self, use: bool):
+        if use:
+            logger.log('DEBUG', "<main> 已强制开启ip段搜索[脏数据会很多]")
+        else:
+            logger.log('DEBUG', "<main> 已强制关闭ip段搜索")
+        self._forcedUseIpToC = use
 
     def setPage(self, page: int) -> None:
         self._page = page
@@ -177,9 +187,10 @@ class Main:
 
     def showConfig(self) -> None:
         self.setTable()
-        self._table.setHead(["是否开启C段搜索", "是否保留历史数据", "fofa搜索条数", "hunter搜索条数", "输出路径", "数据库查询条数"])
+        self._table.setHead(["是否开启C段搜索", "是否开启<强制>C段搜索", "是否保留历史数据", "fofa搜索条数", "hunter搜索条数", "输出路径", "数据库查询条数"])
         datas = [
             str(self._useIpToC),
+            str(self._forcedUseIpToC),
             str(not self._clearHistory),
             str(self._fofaSize),
             str(self._hunterSize),
@@ -214,6 +225,102 @@ class Main:
         return self._project.drop(self._pid)
 
     # 项目操作 -- end
+
+    # main流程操作 -- start
+
+    @staticmethod
+    def dataReplaceDomain(data: list, domain: str) -> list:
+        """
+        替换fofa, hunter搜索结果中的歧义数据, 并且把资产对应到domain
+        :param data:
+        :param domain:
+        :return:
+        """
+        tempList = []
+        for res in data:
+            if res[3] == "":
+                res[3] = domain
+            res[5] = res[5].replace("\'", "").replace(";", "").replace("&", "").replace("#", "").replace(",", "")
+            res[6] = res[6].replace("\'", "").replace(";", "").replace("&", "").replace("#", "").replace(",", "")
+            tempList.append(res)
+        return tempList
+
+    @staticmethod
+    def dataReplace(data: list) -> list:
+        """
+        替换fofa, hunter中存在歧义的数据
+        :param data:
+        :return:
+        """
+        tempList = []
+        for res in data:
+            res[5] = res[5].replace("\'", "").replace(";", "").replace("&", "").replace("#", "").replace(",", "")
+            res[6] = res[6].replace("\'", "").replace(";", "").replace("&", "").replace("#", "").replace(",", "")
+            tempList.append(res)
+
+        return tempList
+
+    @staticmethod
+    def useOFAGetSubdomain(domainList: list) -> list:
+        """
+        使用oneforall获取域名的所有子域名
+        :param domainList:
+        :return:
+        """
+        ofaDomainList = []
+        for domain in domainList:
+            res = oneforall(domain)
+            for i in res:
+                if i["subdomain"] not in ofaDomainList and i["subdomain"] not in domainList:
+                    ofaDomainList.append(i["subdomain"])
+
+        return ofaDomainList
+
+    def getOFASubdomainIplist(self, ofaDomainList: list, domainDict: dict, ipList: list) -> [list, dict]:
+        """
+        获取所有ofa的子域名对应的ip
+        :param ofaDomainList:
+        :param domainDict:
+        :param ipList:
+        :return:
+        """
+        for domain in ofaDomainList:
+            domainDict[domain] = []
+            ips = self._nslookup.getIp(domain)
+            """
+            无法解析 + 全是cdn ip的域名不要
+            """
+            for ip in ips:
+                # 去掉解析失败的域名
+                if ip == "0.0.0.0":
+                    break
+                else:
+                    # 去掉cdn ip
+                    if self._cdn.isCdn(ip):
+                        pass
+                    else:
+                        # 1. 将不重复的ip加入到dict(域名, ip)中
+                        # 2. 将不重复的ip记录
+                        if ip not in ipList and ip != "0.0.0.0":
+                            ipList.append(ip)
+                            domainDict[domain].append(ip)
+
+        return ipList, domainDict
+
+    def dataFusion(self) -> None:
+        # 将fofa, hunter数据融合进fusion中
+        self._project.merge(self._pid)
+        # fusion精准去重
+        self._project.filter("fusionData", self._pid, 0)
+        # fusion智能去重
+        self._project.filter("fusionData", self._pid, 1)
+        # fofa, hunter双重去重
+        self._project.filter("fofaData", self._pid, 0)
+        self._project.filter("fofaData", self._pid, 1)
+        self._project.filter("hunterData", self._pid, 0)
+        self._project.filter("hunterData", self._pid, 1)
+
+    # main流程操作 -- end
 
     # 搜索数据 -- start
     def startFromTyc(self, componyName: str) -> None:
@@ -251,105 +358,69 @@ class Main:
             logger.log('ALERT', "<main> 未收集到相关资产")
         else:
             # 直接搜索域名资产
-            fofaData = []
             hunterData = []
             for domain in domainList:
                 self.setFofa()
                 self._fofa.search(f'domain="{domain}"', self._page, self._fofaSize)
                 fofaRES = self._fofa.getSearchByLen(100000)
-                for res in fofaRES:
-                    if res[3] == "":
-                        res[3] = domain
-                    res[5] = res[5].replace("\'", "").replace(";", "").replace("&", "").replace("#", "").replace(",", "")
-                    res[6] = res[6].replace("\'", "").replace(";", "").replace("&", "").replace("#", "").replace(",", "")
-                    fofaData.append(res)
+                # 数据替换
+                fofaData = self.dataReplaceDomain(fofaRES, domain)
 
                 self.setHunter()
                 self._hunter.search(f'domain="{domain}"', self._page, self._hunterSize)
                 hunterRES = self._hunter.getSearchByLen(100000)
                 if hunterRES:
-                    for res in hunterRES:
-                        if res[3] == "":
-                            res[3] = domain
-                        res[5] = res[5].replace("\'", "").replace(";", "").replace("&", "").replace("#", "").replace(",", "")
-                        res[6] = res[6].replace("\'", "").replace(";", "").replace("&", "").replace("#", "").replace(",", "")
-                        hunterData.append(res)
+                    hunterData = self.dataReplaceDomain(hunterRES, domain)
 
-            # 将fofa, hunter数据添加到各自的表中[使用域名搜索]
-            self._project.insertToFofaData(fofaData, self._pid)
-            self._project.insertToHunterData(hunterData, self._pid)
+                # 将fofa, hunter数据添加到各自的表中[使用域名搜索]
+                self._project.insertToFofaData(fofaData, self._pid)
+                self._project.insertToHunterData(hunterData, self._pid)
 
             # 搜索ip段
             if self._useIpToC:
                 # 通过oneforall获取子域名, 将域名资产不重复的、不是根域名的, 加入到ofaDomainList中
-                for domain in domainList:
-                    res = oneforall(domain)
-                    for i in res:
-                        if i["subdomain"] not in ofaDomainList and i["subdomain"] not in domainList:
-                            ofaDomainList.append(i["subdomain"])
+                ofaDomainList = self.useOFAGetSubdomain(domainList)
 
                 # 将获取的域名解析成ip, 并将ip + 域名形成对应关系
-                for domain in ofaDomainList:
-                    domainDict[domain] = []
-                    ips = self._nslookup.getIp(domain)
-                    """
-                    无法解析 + 全是cdn ip的域名不要
-                    """
-                    for ip in ips:
-                        # 去掉解析失败的域名
-                        if ip == "0.0.0.0":
-                            break
-                        else:
-                            # 去掉cdn ip
-                            if self._cdn.isCdn(ip):
-                                pass
-                            else:
-                                # 1. 将不重复的ip加入到dict(域名, ip)中
-                                # 2. 将不重复的ip记录
-                                if ip not in ipList and ip != "0.0.0.0":
-                                    ipList.append(ip)
-                                    domainDict[domain].append(ip)
+                ipList, domainDict = self.getOFASubdomainIplist(ofaDomainList, domainDict, ipList)
 
-                # 获取不重复的ip段
-                ipSegment = self._ip.ipsToC(ipList)
                 # fofa搜索ip段
-                fofaData = []
                 hunterData = []
-                for segment in ipSegment:
+                # 如果没开启强制C段搜索
+                ipData = []
+                if self._forcedUseIpToC is False:
+                    # 跟据被筛选ip的ip类型进行判断
+                    for ip in ipList:
+                        if self._qqwry.isDirtyIp(ip):
+                            # 为了不漏掉原来要搜索的ip, 先把ip加入到ipData中
+                            ipData.append(ip)
+                            for i in self._qqwry.filterIpcToIplist(self._ip.ipToC(ip)):
+                                ipData.append(i)
+                        else:
+                            ipData.append(self._ip.ipToC(ip))
+                else:
+                    ipData = self._ip.ipsToC(ipList)
+                # 将此处原来搜索ip段变成逐个搜索非脏ip, 非脏ip段
+                for segment in ipData:
                     # 新建fofa查询
                     self.setFofa()
                     self._fofa.search(f'ip="{segment}"', self._page, self._fofaSize)
                     fofaRES = self._fofa.getSearchByLen(100000)
-                    for res in fofaRES:
-                        res[5] = res[5].replace("\'", "").replace(";", "").replace("&", "").replace("#", "").replace(",","")
-                        res[6] = res[6].replace("\'", "").replace(";", "").replace("&", "").replace("#", "").replace(",","")
-                        fofaData.append(res)
+                    fofaData = self.dataReplace(fofaRES)
 
                     # 新建hunter查询
                     self.setHunter()
                     self._hunter.search(f'ip="{segment}"', self._page, self._hunterSize)
                     hunterRES = self._hunter.getSearchByLen(100000)
                     if hunterRES:
-                        for res in hunterRES:
-                            res[5] = res[5].replace("\'", "").replace(";", "").replace("&", "").replace("#", "").replace(",","")
-                            res[6] = res[6].replace("\'", "").replace(";", "").replace("&", "").replace("#", "").replace(",","")
-                            hunterData.append(res)
+                        hunterData = self.dataReplace(hunterData)
 
-                # 将fofa, hunter数据添加到各自的表中[使用ip段]
-                self._project.insertToFofaData(fofaData, self._pid)
-                self._project.insertToHunterData(hunterData, self._pid)
+                    # 将fofa, hunter数据添加到各自的表中[使用ip段]
+                    self._project.insertToFofaData(fofaData, self._pid)
+                    self._project.insertToHunterData(hunterData, self._pid)
 
-            # 将fofa, hunter数据融合进fusion中
-            self._project.merge(self._pid)
-            # fusion精准去重
-            self._project.filter("fusionData", self._pid, 0)
-            # fusion智能去重
-            self._project.filter("fusionData", self._pid, 1)
-            # fofa, hunter双重去重
-            self._project.filter("fofaData", self._pid, 0)
-            self._project.filter("fofaData", self._pid, 1)
-            self._project.filter("hunterData", self._pid, 0)
-            self._project.filter("hunterData", self._pid, 1)
+            # 数据融合
+            self.dataFusion()
 
             logger.log('INFOR', "<main> 信息收集已完成, 可以通过dump命令导出结果")
 
@@ -378,105 +449,67 @@ class Main:
             logger.log('ALERT', "<main> 未收集到相关资产")
         else:
             # 直接搜索域名资产
-            fofaData = []
             hunterData = []
             for domain in domainList:
                 self.setFofa()
                 self._fofa.search(f'domain="{domain}"', self._page, self._fofaSize)
                 fofaRES = self._fofa.getSearchByLen(100000)
-                for res in fofaRES:
-                    if res[3] == "":
-                        res[3] = domain
-                    res[5] = res[5].replace("\'", "").replace(";", "").replace("&", "").replace("#", "").replace(",", "")
-                    res[6] = res[6].replace("\'", "").replace(";", "").replace("&", "").replace("#", "").replace(",", "")
-                    fofaData.append(res)
+                fofaData = self.dataReplaceDomain(fofaRES, domain)
 
                 self.setHunter()
                 self._hunter.search(f'domain="{domain}"', self._page, self._hunterSize)
                 hunterRES = self._hunter.getSearchByLen(100000)
                 if hunterRES:
-                    for res in hunterRES:
-                        if res[3] == "":
-                            res[3] = domain
-                        res[5] = res[5].replace("\'", "").replace(";", "").replace("&", "").replace("#", "").replace(",", "")
-                        res[6] = res[6].replace("\'", "").replace(";", "").replace("&", "").replace("#", "").replace(",", "")
-                        hunterData.append(res)
+                    hunterData = self.dataReplaceDomain(hunterRES, domain)
 
-            # 将fofa, hunter数据添加到各自的表中[使用域名搜索]
-            self._project.insertToFofaData(fofaData, self._pid)
-            self._project.insertToHunterData(hunterData, self._pid)
+                # 将fofa, hunter数据添加到各自的表中[使用域名搜索]
+                self._project.insertToFofaData(fofaData, self._pid)
+                self._project.insertToHunterData(hunterData, self._pid)
 
             # 搜索ip段
             if self._useIpToC:
                 # oneforall获取子域名
-                for domain in domainList:
-                    res = oneforall(domain)
-                    for i in res:
-                        if i["subdomain"] not in ofaDomainList and i["subdomain"] not in domainList:
-                            ofaDomainList.append(i["subdomain"])
+                ofaDomainList = self.useOFAGetSubdomain(domainList)
 
                 # 将获取的域名解析成ip, 并将ip + 域名形成对应关系
-                for domain in ofaDomainList:
-                    domainDict[domain] = []
-                    ips = self._nslookup.getIp(domain)
-                    """
-                    无法解析 + 全是cdn ip的域名不要
-                    """
-                    for ip in ips:
-                        # 去掉解析失败的域名
-                        if ip == "0.0.0.0":
-                            break
-                        else:
-                            # 去掉cdn ip
-                            if self._cdn.isCdn(ip):
-                                pass
-                            else:
-                                # 1. 将不重复的ip加入到dict(域名, ip)中
-                                # 2. 将不重复的ip记录
-                                if ip not in ipList and ip != "0.0.0.0":
-                                    ipList.append(ip)
-                                    domainDict[domain].append(ip)
+                ipList, domainDict = self.getOFASubdomainIplist(ofaDomainList, domainDict, ipList)
 
-                # 获取不重复的ip段
-                ipSegment = self._ip.ipsToC(ipList)
                 # fofa, hunter搜索ip段
-                fofaData = []
                 hunterData = []
-                for segment in ipSegment:
+                # 跟据被筛选ip的ip类型进行判断
+                ipData = []
+                if self._forcedUseIpToC is False:
+                    for ip in ipList:
+                        if self._qqwry.isDirtyIp(ip):
+                            # 为了不漏掉原来要搜索的ip, 先把ip加入到ipData中
+                            ipData.append(ip)
+                            for i in self._qqwry.filterIpcToIplist(self._ip.ipToC(ip)):
+                                ipData.append(i)
+                        else:
+                            ipData.append(self._ip.ipToC(ip))
+                else:
+                    ipData = self._ip.ipsToC(ipList)
+                # 此处ipSegment原本代表所有ip段, 现在含义为所有非脏ip,ip段的列表
+                for segment in ipData:
                     # 新建fofa查询
                     self.setFofa()
                     self._fofa.search(f'ip="{segment}"', self._page, self._fofaSize)
                     fofaRES = self._fofa.getSearchByLen(100000)
-                    for res in fofaRES:
-                        res[5] = res[5].replace("\'", "").replace(";", "").replace("&", "").replace("#", "").replace(",","")
-                        res[6] = res[6].replace("\'", "").replace(";", "").replace("&", "").replace("#", "").replace(",","")
-                        fofaData.append(res)
+                    fofaData = self.dataReplace(fofaRES)
 
                     # 新建hunter查询
                     self.setHunter()
                     self._hunter.search(f'ip="{segment}"', self._page, self._hunterSize)
                     hunterRES = self._hunter.getSearchByLen(100000)
                     if hunterRES:
-                        for res in hunterRES:
-                            res[5] = res[5].replace("\'", "").replace(";", "").replace("&", "").replace("#", "").replace(",","")
-                            res[6] = res[6].replace("\'", "").replace(";", "").replace("&", "").replace("#", "").replace(",","")
-                            hunterData.append(res)
+                        hunterData = self.dataReplace(hunterRES)
 
-                # 将fofa, hunter数据添加到各自的表中[使用ip段]
-                self._project.insertToFofaData(fofaData, self._pid)
-                self._project.insertToHunterData(hunterData, self._pid)
+                    # 将fofa, hunter数据添加到各自的表中[使用ip段]
+                    self._project.insertToFofaData(fofaData, self._pid)
+                    self._project.insertToHunterData(hunterData, self._pid)
 
-            # 将fofa, hunter数据融合进fusion中
-            self._project.merge(self._pid)
-            # fusion精准去重
-            self._project.filter("fusionData", self._pid, 0)
-            # fusion智能去重
-            self._project.filter("fusionData", self._pid, 1)
-            # fofa, hunter双重去重
-            self._project.filter("fofaData", self._pid, 0)
-            self._project.filter("fofaData", self._pid, 1)
-            self._project.filter("hunterData", self._pid, 0)
-            self._project.filter("hunterData", self._pid, 1)
+            # 数据融合
+            self.dataFusion()
 
             logger.log('INFOR', "<main> 信息收集已完成, 可以通过dump命令导出结果")
 
@@ -490,7 +523,6 @@ class Main:
         if self._clearHistory:
             self._project.clear(self._pid)
 
-        fofaData = []
         hunterData = []
         domainDict = {}
         ipList = []
@@ -499,63 +531,51 @@ class Main:
             fofaRES = self._fofa.getSearchByLen(100000)
             self._hunter.search(f'ip="{searchSyntax}"', self._page, self._hunterSize)
             hunterRES = self._hunter.getSearchByLen(100000)
-            for res in fofaRES:
-                res[5] = res[5].replace("\'", "").replace(";", "").replace("&", "").replace("#", "").replace(",", "")
-                res[6] = res[6].replace("\'", "").replace(";", "").replace("&", "").replace("#", "").replace(",", "")
-                fofaData.append(res)
+            fofaData = self.dataReplace(fofaRES)
 
             if hunterRES:
-                for res in hunterRES:
-                    res[5] = res[5].replace("\'", "").replace(";", "").replace("&", "").replace("#", "").replace(",", "")
-                    res[6] = res[6].replace("\'", "").replace(";", "").replace("&", "").replace("#", "").replace(",", "")
-                    hunterData.append(res)
+                hunterData = self.dataReplace(hunterRES)
         else:
             # 直接搜域名资产
             self.setFofa()
             self._fofa.search(f'domain="{searchSyntax}"', self._page, self._fofaSize)
             fofaRES = self._fofa.getSearchByLen(100000)
-            for res in fofaRES:
-                if res[3] == "":
-                    res[3] = searchSyntax
-                res[5] = res[5].replace("\'", "").replace(";", "").replace("&", "").replace("#", "").replace(",", "")
-                res[6] = res[6].replace("\'", "").replace(";", "").replace("&", "").replace("#", "").replace(",", "")
-                fofaData.append(res)
+            fofaData = self.dataReplaceDomain(fofaRES, searchSyntax)
             self.setHunter()
             self._hunter.search(f'domain="{searchSyntax}"', self._page, self._hunterSize)
             hunterRES = self._hunter.getSearchByLen(100000)
             if hunterRES:
-                for res in hunterRES:
-                    if res[3] == "":
-                        res[3] = searchSyntax
-                    res[5] = res[5].replace("\'", "").replace(";", "").replace("&", "").replace("#", "").replace(",", "")
-                    res[6] = res[6].replace("\'", "").replace(";", "").replace("&", "").replace("#", "").replace(",", "")
-                    hunterData.append(res)
+                hunterData = self.dataReplaceDomain(hunterRES, searchSyntax)
 
         self._project.insertToFofaData(fofaData, self._pid)
         self._project.insertToHunterData(hunterData, self._pid)
 
         if self._useIpToC:
-            fofaData = []
             hunterData = []
 
             if searchType == "ip":
                 ipc = self._ip.ipToC(searchSyntax)
-                self.setFofa()
-                self._fofa.search(f'ip="{ipc}"', self._page, self._fofaSize)
-                fofaRES = self._fofa.getSearchByLen(100000)
-                for res in fofaRES:
-                    res[5] = res[5].replace("\'", "").replace(";", "").replace("&", "").replace("#", "").replace(",","")
-                    res[6] = res[6].replace("\'", "").replace(";", "").replace("&", "").replace("#", "").replace(",","")
-                    fofaData.append(res)
+                # 先判断当前要收集的ip是不是云服务, 如果是那么就搜索筛选后的ip
+                if self._qqwry.isDirtyIp(searchSyntax):
+                    filterIpList = self._qqwry.filterIpcToIplist(ipc)
+                else:
+                    # 如果被收集的ip不是云服务, 那么直接搜C段
+                    filterIpList = [ipc]
+                for ip in filterIpList:
+                    self.setFofa()
+                    self._fofa.search(f'ip="{ip}"', self._page, self._fofaSize)
+                    fofaRES = self._fofa.getSearchByLen(100000)
+                    fofaData = self.dataReplace(fofaRES)
 
-                self.setHunter()
-                self._hunter.search(f'ip="{ipc}"', self._page, self._hunterSize)
-                hunterRES = self._hunter.getSearchByLen(100000)
-                if hunterRES:
-                    for res in hunterRES:
-                        res[5] = res[5].replace("\'", "").replace(";", "").replace("&", "").replace("#", "").replace(",","")
-                        res[6] = res[6].replace("\'", "").replace(";", "").replace("&", "").replace("#", "").replace(",","")
-                        hunterData.append(res)
+                    self.setHunter()
+                    self._hunter.search(f'ip="{ip}"', self._page, self._hunterSize)
+                    hunterRES = self._hunter.getSearchByLen(100000)
+                    if hunterRES:
+                        hunterData = self.dataReplace(hunterRES)
+
+                    # 插入数据
+                    self._project.insertToFofaData(fofaData, self._pid)
+                    self._project.insertToHunterData(hunterData, self._pid)
             else:
                 ofaDomainList = []
                 res = oneforall(searchSyntax)
@@ -564,60 +584,44 @@ class Main:
                         ofaDomainList.append(i["subdomain"])
 
                 # 将获取的域名解析成ip, 并将ip + 域名形成对应关系
-                for domain in ofaDomainList:
-                    domainDict[domain] = []
-                    ips = self._nslookup.getIp(domain)
-                    """
-                    无法解析 + 全是cdn ip的域名不要
-                    """
-                    for ip in ips:
-                        # 去掉解析失败的域名
-                        if ip == "0.0.0.0":
-                            break
-                        else:
-                            # 去掉cdn ip
-                            if self._cdn.isCdn(ip):
-                                pass
-                            else:
-                                # 1. 将不重复的ip加入到dict(域名, ip)中
-                                # 2. 将不重复的ip记录
-                                if ip not in ipList and ip != "0.0.0.0":
-                                    ipList.append(ip)
-                                    domainDict[domain].append(ip)
+                ipList, domainDict = self.getOFASubdomainIplist(ofaDomainList, domainDict, ipList)
 
-                ipSegment = self._ip.ipsToC(ipList)
-                for segment in ipSegment:
+                # 跟据被筛选ip的ip类型进行判断
+                ipData = []
+                if self._forcedUseIpToC is False:
+                    for ip in ipList:
+                        # 如果是脏ip, 那么就筛选C段中的非脏ip
+                        if self._qqwry.isDirtyIp(ip):
+                            # 为了不漏掉原来要搜索的ip, 先把ip加入到ipData中
+                            ipData.append(ip)
+                            for i in self._qqwry.filterIpcToIplist(self._ip.ipToC(ip)):
+                                ipData.append(i)
+                        else:
+                            # 如果不是脏ip, 那么直接搜C段(避免数据缺失, 我们只能确定不要哪些数据)
+                            ipData.append(self._ip.ipToC(ip))
+                else:
+                    ipData = self._ip.ipsToC(ipList)
+                # 搜索筛选后的非脏ip, 非脏ip段
+                for segment in ipData:
                     # 新建fofa查询
                     self.setFofa()
                     self._fofa.search(f'ip="{segment}"', self._page, self._fofaSize)
                     fofaRES = self._fofa.getSearchByLen(100000)
-                    for res in fofaRES:
-                        res[5] = res[5].replace("\'", "").replace(";", "").replace("&", "").replace("#", "").replace(",","")
-                        res[6] = res[6].replace("\'", "").replace(";", "").replace("&", "").replace("#", "").replace(",","")
-                        fofaData.append(res)
+                    fofaData = self.dataReplace(fofaRES)
 
                     # 新建hunter查询
                     self.setHunter()
                     self._hunter.search(f'ip="{segment}"', self._page, self._hunterSize)
                     hunterRES = self._hunter.getSearchByLen(100000)
                     if hunterRES:
-                        for res in hunterRES:
-                            res[5] = res[5].replace("\'", "").replace(";", "").replace("&", "").replace("#", "").replace(",","")
-                            res[6] = res[6].replace("\'", "").replace(";", "").replace("&", "").replace("#", "").replace(",","")
-                            hunterData.append(res)
+                        hunterData = self.dataReplace(hunterRES)
 
-            # 插入数据
-            self._project.insertToFofaData(fofaData, self._pid)
-            self._project.insertToHunterData(hunterData, self._pid)
+                    # 插入数据
+                    self._project.insertToFofaData(fofaData, self._pid)
+                    self._project.insertToHunterData(hunterData, self._pid)
 
-        # 将fofa, hunter数据融合进fusion中
-        self._project.merge(self._pid)
-        self._project.filter("fusionData", self._pid, 0)
-        self._project.filter("fusionData", self._pid, 1)
-        self._project.filter("fofaData", self._pid, 0)
-        self._project.filter("fofaData", self._pid, 1)
-        self._project.filter("hunterData", self._pid, 0)
-        self._project.filter("hunterData", self._pid, 1)
+        # 数据融合
+        self.dataFusion()
 
     def startFromCustom(self, searchSyntax: str):
         self.setFofa()
@@ -626,34 +630,21 @@ class Main:
         if self._clearHistory:
             self._project.clear(self._pid)
 
-        fofaData = []
         hunterData = []
 
         self._fofa.search(searchSyntax, self._page, self._fofaSize)
         fofaRES = self._fofa.getSearchByLen(100000)
         self._hunter.search(searchSyntax, self._page, self._hunterSize)
         hunterRES = self._hunter.getSearchByLen(100000)
-        for res in fofaRES:
-            res[5] = res[5].replace("\'", "").replace(";", "").replace("&", "").replace("#", "").replace(",", "")
-            res[6] = res[6].replace("\'", "").replace(";", "").replace("&", "").replace("#", "").replace(",", "")
-            fofaData.append(res)
+        fofaData = self.dataReplace(fofaRES)
 
         if hunterRES:
-            for res in hunterRES:
-                res[5] = res[5].replace("\'", "").replace(";", "").replace("&", "").replace("#", "").replace(",", "")
-                res[6] = res[6].replace("\'", "").replace(";", "").replace("&", "").replace("#", "").replace(",", "")
-                hunterData.append(res)
+            hunterData = self.dataReplace(hunterRES)
 
         self._project.insertToFofaData(fofaData, self._pid)
         self._project.insertToHunterData(hunterData, self._pid)
 
-        self._project.merge(self._pid)
-        self._project.filter("fusionData", self._pid, 0)
-        self._project.filter("fusionData", self._pid, 1)
-        self._project.filter("fofaData", self._pid, 0)
-        self._project.filter("fofaData", self._pid, 1)
-        self._project.filter("hunterData", self._pid, 0)
-        self._project.filter("hunterData", self._pid, 1)
+        self.dataFusion()
 
         logger.log('INFOR', "<main> 信息收集已完成, 可以通过dump命令导出结果")
 

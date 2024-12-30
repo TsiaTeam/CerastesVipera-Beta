@@ -131,6 +131,19 @@ class IP:
     def ipToC(ip: str) -> str:
         return ip[:ip.rfind(".")] + ".0/24"
 
+    @staticmethod
+    def ipcToIplist(ipc: str) -> list:
+        """
+        C段转为list
+        :param ipc: 1.1.1.1/24
+        :return: ["1.1.1.1", "1.1.1.2", ..., "1.1.1.255"]
+        """
+        ipList = []
+        head = ipc[:ipc.rfind(".")] + '.'
+        for i in range(256):
+            ipList.append(head + str(i))
+        return ipList
+
     def ipsToC(self, ipList: list) -> list:
         # 含去重
         tempList = []
@@ -160,5 +173,8 @@ if __name__ == '__main__':
     # print(ip.ipToC("68.74.104.3"))
 
     # 多个ip转C段并且去重
-    ipList = ["68.74.104.3", "68.74.104.5", "68.74.105.3"]
-    print(ip.ipsToC(ipList))
+    # _ipList = ["68.74.104.3", "68.74.104.5", "68.74.105.3"]
+    # print(ip.ipsToC(_ipList))
+
+    # ip C段转list
+    print(ip.ipcToIplist("68.74.104.3/24"))
